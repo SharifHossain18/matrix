@@ -5,16 +5,16 @@
         "accountType": "Pre Paid",
         "balanceRemaining": 2881,
         "connectionStatus": "Active",
-        "lastUpdated": "2026-12-21T12:06:56+06:00",
+        "lastUpdated": "2026-12-21T14:28:21+06:00",
         "stale": false
     },
     {
         "meterNumber": "32405143",
         "accountId": "5687241046",
         "accountType": "Pre Paid",
-        "balanceRemaining": 2083.21,
+        "balanceRemaining": 1519.76,
         "connectionStatus": "Active",
-        "lastUpdated": "2026-12-21T12:06:56+06:00",
+        "lastUpdated": "2026-12-21T14:28:21+06:00",
         "stale": false
     }
 ]

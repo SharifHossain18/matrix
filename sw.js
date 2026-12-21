@@ -1,5 +1,5 @@
-const CACHE_NAME = 'dpdc-static-v2';
-const API_CACHE = 'dpdc-api-v2';
+const CACHE_NAME = 'dpdc-static-v3';
+const API_CACHE = 'dpdc-api-v3';
 const urlsToCache = [
     './',
     './index.html',

@@ -57,6 +57,49 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    let latestBalances = [];
+    let latestServerBalances = [];
+    let latestHistory = {};
+
+    function mergeBalancesWithManual(serverData) {
+        const manual = getCachedData('dpdc_manual_override');
+        const list = Array.isArray(serverData) ? serverData : (serverData ? [serverData] : []);
+        if (!manual || !manual.data || !manual.timestamp) return list;
+
+        const manualTime = new Date(manual.timestamp).getTime();
+        return list.map(item => {
+            const meter = String(item.meterNumber);
+            const serverTime = new Date(item.lastUpdated).getTime();
+            const overrideVal = manual.data[meter];
+            if (typeof overrideVal === 'number' && !Number.isNaN(overrideVal) && (!serverTime || manualTime >= serverTime)) {
+                return {
+                    ...item,
+                    balanceRemaining: overrideVal,
+                    lastUpdated: manual.timestamp,
+                    stale: false,
+                    manual: true
+                };
+            }
+            return item;
+        });
+    }
+
+    function mergeHistoryWithManual(serverHistory) {
+        const out = {};
+        Object.keys(serverHistory || {}).forEach(m => {
+            out[m] = Array.isArray(serverHistory[m]) ? [...serverHistory[m]] : [];
+        });
+        const manualHist = getCachedData('dpdc_manual_history');
+        if (manualHist && manualHist.data) {
+            Object.keys(manualHist.data).forEach(m => {
+                if (!out[m]) out[m] = [];
+                const extra = manualHist.data[m] || [];
+                out[m] = [...out[m], ...extra].slice(-48);
+            });
+        }
+        return out;
+    }
+
     async function fetchBalance(showCachedFirst = true) {
         try {
             refreshBtn.classList.add('spinning');
@@ -64,7 +107,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (showCachedFirst) {
                 const cached = getCachedData('dpdc_balance_cache');
                 if (cached) {
-                    updateUI(cached.data, true);
+                    updateUI(mergeBalancesWithManual(cached.data), true);
                 }
             }
 
@@ -75,13 +118,14 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             const data = await response.json();
+            latestServerBalances = Array.isArray(data) ? data : (data ? [data] : []);
             cacheData('dpdc_balance_cache', data);
-            updateUI(data, false);
+            updateUI(mergeBalancesWithManual(data), false);
         } catch (error) {
             console.error('Error fetching balance:', error);
             const cached = getCachedData('dpdc_balance_cache');
             if (cached && !document.querySelector('.balance-card')) {
-                updateUI(cached.data, true);
+                updateUI(mergeBalancesWithManual(cached.data), true);
             } else if (!cached) {
                 metersContainer.innerHTML = '<p style="text-align:center; color: #ef4444;">Offline. No cached data available.</p>';
             }
@@ -97,7 +141,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function updateUI(dataArray, isCached = false) {
-        if (!isCached) {
+        if (!isCached && !(dataArray || []).some(d => d && d.manual)) {
             cacheData('dpdc_balance_cache', dataArray);
         }
 
@@ -106,6 +150,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!Array.isArray(dataArray)) {
             dataArray = dataArray ? [dataArray] : [];
         }
+        latestBalances = dataArray;
 
         if (dataArray.length === 0) {
             metersContainer.innerHTML = `
@@ -125,19 +170,23 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         dataArray.forEach(data => {
+            const isManual = Boolean(data.manual);
             const isStale = Boolean(data.stale);
             const isActive = (data.connectionStatus || '').toLowerCase() === 'active';
             const statusClass = isStale ? 'warning' : (isActive ? 'active' : 'offline');
-            const statusText = isStale ? 'Last Cached' : (isActive ? 'Active' : (data.connectionStatus || 'Unknown'));
+            const statusText = isManual ? 'Saved' : (isStale ? 'Last Cached' : (isActive ? 'Active' : (data.connectionStatus || 'Unknown')));
 
             const lastUpdated = new Date(data.lastUpdated);
             const timeAgo = isNaN(lastUpdated.getTime()) ? 'Unknown' : getRelativeTime(lastUpdated);
-            const displayTime = (isCached || isStale) ? `${timeAgo} (cached)` : timeAgo;
+            const displayTime = isManual ? `${timeAgo} (local)` : ((isCached || isStale) ? `${timeAgo} (cached)` : timeAgo);
 
             const cardHTML = `
                 <div class="balance-card glass">
-                    <div style="width: 100%; display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-                        <p class="card-label">Meter ${data.meterNumber}</p>
+                    <div style="width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin-bottom: 1rem;">
+                        <div class="meter-title-group">
+                            <p class="card-label">Meter ${data.meterNumber}</p>
+                            <button type="button" class="copy-meter-btn" data-meter="${data.meterNumber}" title="Copy meter number">Copy</button>
+                        </div>
                         <div class="status-badge ${statusClass}">
                             <span class="pulse"></span>
                             <span>${statusText}</span>
@@ -161,6 +210,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 </div>
             `;
             metersContainer.innerHTML += cardHTML;
+        });
+
+        metersContainer.querySelectorAll('.copy-meter-btn').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const meter = btn.dataset.meter;
+                try {
+                    await navigator.clipboard.writeText(meter);
+                    btn.textContent = 'Copied!';
+                    btn.classList.add('copied');
+                    setTimeout(() => {
+                        btn.textContent = 'Copy';
+                        btn.classList.remove('copied');
+                    }, 1500);
+                } catch (_) {}
+            });
         });
 
         updateOnlineStatus();
@@ -373,7 +437,8 @@ document.addEventListener('DOMContentLoaded', () => {
     async function fetchHistory() {
         const cachedHistory = getCachedData('dpdc_history_cache');
         if (cachedHistory) {
-            renderChart(cachedHistory.data);
+            latestHistory = cachedHistory.data;
+            renderChart(mergeHistoryWithManual(cachedHistory.data));
         }
 
         try {
@@ -381,13 +446,15 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!res.ok) throw new Error('History fetch failed');
             const data = await res.json();
 
+            latestHistory = data;
             cacheData('dpdc_history_cache', data);
-            renderChart(data);
+            renderChart(mergeHistoryWithManual(data));
         } catch (e) {
             console.error("History chart error:", e);
             const cached = getCachedData('dpdc_history_cache');
             if (cached && !cachedHistory) {
-                renderChart(cached.data);
+                latestHistory = cached.data;
+                renderChart(mergeHistoryWithManual(cached.data));
             }
         }
     }
@@ -505,6 +572,69 @@ document.addEventListener('DOMContentLoaded', () => {
             document.getElementById('hijri-date').textContent = t.hijri + ' (cached)';
         }
     }
+
+    // Manual balance modal wiring
+    const manualModal = document.getElementById('manual-modal');
+    const manualOpenBtn = document.getElementById('manual-update-btn');
+    const manualCloseBtn = document.getElementById('manual-modal-close');
+    const manualForm = document.getElementById('manual-balance-form');
+    const manualResetBtn = document.getElementById('manual-reset-btn');
+    const inputM1 = document.getElementById('input-meter-30063197');
+    const inputM2 = document.getElementById('input-meter-32405143');
+
+    function openManualModal() {
+        const findVal = (m) => {
+            const item = latestBalances.find(x => String(x.meterNumber) === m);
+            return item && item.balanceRemaining != null ? item.balanceRemaining : '';
+        };
+        if (inputM1) inputM1.value = findVal('30063197');
+        if (inputM2) inputM2.value = findVal('32405143');
+        manualModal?.classList.remove('hidden');
+    }
+
+    function closeManualModal() {
+        manualModal?.classList.add('hidden');
+    }
+
+    manualOpenBtn?.addEventListener('click', openManualModal);
+    manualCloseBtn?.addEventListener('click', closeManualModal);
+    manualModal?.addEventListener('click', (e) => {
+        if (e.target === manualModal) closeManualModal();
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && manualModal && !manualModal.classList.contains('hidden')) {
+            closeManualModal();
+        }
+    });
+
+    manualForm?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const v1 = parseFloat(inputM1?.value);
+        const v2 = parseFloat(inputM2?.value);
+        if (Number.isNaN(v1) || v1 < 0 || Number.isNaN(v2) || v2 < 0) return;
+
+        cacheData('dpdc_manual_override', { '30063197': v1, '32405143': v2 });
+
+        const now = new Date();
+        const timeLabel = now.toLocaleDateString('en-US', { month: 'short', day: '2-digit' }) + ', ' +
+            now.toTimeString().slice(0, 5);
+        const existingHist = getCachedData('dpdc_manual_history')?.data || { '30063197': [], '32405143': [] };
+        existingHist['30063197'] = [...(existingHist['30063197'] || []), { time: timeLabel, balance: v1 }].slice(-20);
+        existingHist['32405143'] = [...(existingHist['32405143'] || []), { time: timeLabel, balance: v2 }].slice(-20);
+        cacheData('dpdc_manual_history', existingHist);
+
+        const base = latestServerBalances.length ? latestServerBalances : (getCachedData('dpdc_balance_cache')?.data || []);
+        updateUI(mergeBalancesWithManual(base), false);
+        renderChart(mergeHistoryWithManual(latestHistory));
+        closeManualModal();
+    });
+
+    manualResetBtn?.addEventListener('click', () => {
+        localStorage.removeItem('dpdc_manual_override');
+        localStorage.removeItem('dpdc_manual_history');
+        closeManualModal();
+        fetchBalance(false);
+    });
 
     showCachedWeatherAndPrayers();
 

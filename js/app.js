@@ -573,14 +573,37 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    // Manual balance modal wiring
+    // Manual balance modal & desktop GitHub-sync wiring
     const manualModal = document.getElementById('manual-modal');
     const manualOpenBtn = document.getElementById('manual-update-btn');
     const manualCloseBtn = document.getElementById('manual-modal-close');
     const manualForm = document.getElementById('manual-balance-form');
     const manualResetBtn = document.getElementById('manual-reset-btn');
+    const manualDesc = document.getElementById('manual-modal-desc');
+    const manualSaveBtn = document.getElementById('manual-save-btn');
     const inputM1 = document.getElementById('input-meter-30063197');
     const inputM2 = document.getElementById('input-meter-32405143');
+    let desktopSyncEnabled = false;
+
+    async function checkDesktopSync() {
+        const host = window.location.hostname;
+        if (host !== '127.0.0.1' && host !== 'localhost') return;
+        try {
+            const res = await fetch('api/desktop-status');
+            if (res.ok) {
+                const info = await res.json();
+                if (info && info.desktopSync) {
+                    desktopSyncEnabled = true;
+                    if (manualDesc) {
+                        manualDesc.textContent = 'Check live on DPDC Quick Pay, then save here to update your Desktop & sync directly to your Phone via GitHub.';
+                    }
+                    if (manualSaveBtn) {
+                        manualSaveBtn.textContent = 'Save & Sync to Phone';
+                    }
+                }
+            }
+        } catch (_) {}
+    }
 
     function openManualModal() {
         const findVal = (m) => {
@@ -607,11 +630,46 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    manualForm?.addEventListener('submit', (e) => {
+    manualForm?.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const v1 = parseFloat(inputM1?.value);
-        const v2 = parseFloat(inputM2?.value);
+        const v1 = parseFloat((inputM1?.value || '').replace(/,/g, '').trim());
+        const v2 = parseFloat((inputM2?.value || '').replace(/,/g, '').trim());
         if (Number.isNaN(v1) || v1 < 0 || Number.isNaN(v2) || v2 < 0) return;
+
+        if (desktopSyncEnabled) {
+            const prevText = manualSaveBtn ? manualSaveBtn.textContent : 'Save & Sync to Phone';
+            if (manualSaveBtn) {
+                manualSaveBtn.disabled = true;
+                manualSaveBtn.textContent = 'Syncing to GitHub...';
+            }
+            try {
+                const res = await fetch('api/update-balance', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ '30063197': v1, '32405143': v2 })
+                });
+                const result = await res.json();
+                if (!res.ok || !result.ok) throw new Error(result.message || 'Sync failed');
+
+                localStorage.removeItem('dpdc_manual_override');
+                localStorage.removeItem('dpdc_manual_history');
+                latestServerBalances = result.balances || latestServerBalances;
+                latestHistory = result.history || latestHistory;
+                cacheData('dpdc_balance_cache', latestServerBalances);
+                cacheData('dpdc_history_cache', latestHistory);
+                updateUI(latestServerBalances, false);
+                renderChart(latestHistory);
+                closeManualModal();
+                return;
+            } catch (err) {
+                console.error('Desktop sync error:', err);
+            } finally {
+                if (manualSaveBtn) {
+                    manualSaveBtn.disabled = false;
+                    manualSaveBtn.textContent = prevText;
+                }
+            }
+        }
 
         cacheData('dpdc_manual_override', { '30063197': v1, '32405143': v2 });
 
@@ -637,6 +695,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     showCachedWeatherAndPrayers();
+    checkDesktopSync();
 
     // Initial fetch
     fetchBalance();

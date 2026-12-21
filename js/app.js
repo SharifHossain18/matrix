@@ -104,17 +104,35 @@ document.addEventListener('DOMContentLoaded', () => {
         metersContainer.innerHTML = '';
 
         if (!Array.isArray(dataArray)) {
-            dataArray = [dataArray];
+            dataArray = dataArray ? [dataArray] : [];
+        }
+
+        if (dataArray.length === 0) {
+            metersContainer.innerHTML = `
+                <div class="balance-card glass">
+                    <div style="width: 100%; display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+                        <p class="card-label">DPDC Meters</p>
+                        <div class="status-badge offline">
+                            <span class="pulse"></span>
+                            <span>Unavailable</span>
+                        </div>
+                    </div>
+                    <p style="color: var(--text-secondary); font-size: 0.9rem; text-align: center;">No DPDC meter readings available yet.</p>
+                </div>
+            `;
+            updateOnlineStatus();
+            return;
         }
 
         dataArray.forEach(data => {
-            const isActive = data.connectionStatus.toLowerCase() === 'active';
-            const statusClass = isActive ? 'active' : 'offline';
-            const statusText = isActive ? 'Active' : data.connectionStatus;
+            const isStale = Boolean(data.stale);
+            const isActive = (data.connectionStatus || '').toLowerCase() === 'active';
+            const statusClass = isStale ? 'warning' : (isActive ? 'active' : 'offline');
+            const statusText = isStale ? 'Last Cached' : (isActive ? 'Active' : (data.connectionStatus || 'Unknown'));
 
             const lastUpdated = new Date(data.lastUpdated);
-            const timeAgo = getRelativeTime(lastUpdated);
-            const displayTime = isCached ? `${timeAgo} (cached)` : timeAgo;
+            const timeAgo = isNaN(lastUpdated.getTime()) ? 'Unknown' : getRelativeTime(lastUpdated);
+            const displayTime = (isCached || isStale) ? `${timeAgo} (cached)` : timeAgo;
 
             const cardHTML = `
                 <div class="balance-card glass">
@@ -171,9 +189,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (!navigator.geolocation) {
             if (!cachedLoc) {
-                locAddress.textContent = "Geolocation is not supported by your browser";
-                locBadge.className = 'status-badge offline';
-                locStatusText.textContent = 'Error';
+                locAddress.textContent = "Dhaka (Default — GPS unavailable)";
+                locCoords.textContent = "23.81030, 90.41250";
+                locBadge.className = 'status-badge warning';
+                locStatusText.textContent = 'Default';
+                fetchWeather(23.8103, 90.4125);
+                fetchPrayers(23.8103, 90.4125);
             }
             return;
         }
@@ -243,22 +264,12 @@ document.addEventListener('DOMContentLoaded', () => {
         }, (error) => {
             console.error("Geolocation error:", error);
             if (!cachedLoc) {
-                locBadge.className = 'status-badge offline';
-                locStatusText.textContent = 'Denied';
-                switch(error.code) {
-                    case error.PERMISSION_DENIED:
-                        locAddress.textContent = "Location permission denied.";
-                        break;
-                    case error.POSITION_UNAVAILABLE:
-                        locAddress.textContent = "Location information unavailable.";
-                        break;
-                    case error.TIMEOUT:
-                        locAddress.textContent = "Location request timed out.";
-                        break;
-                    default:
-                        locAddress.textContent = "An unknown location error occurred.";
-                        break;
-                }
+                locBadge.className = 'status-badge warning';
+                locStatusText.textContent = 'Default';
+                locAddress.textContent = "Dhaka (Default)";
+                locCoords.textContent = "23.81030, 90.41250";
+                fetchWeather(23.8103, 90.4125);
+                fetchPrayers(23.8103, 90.4125);
             }
         });
     }

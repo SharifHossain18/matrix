@@ -73,6 +73,11 @@ h1 {
     box-shadow: 0 0 10px #ef4444;
 }
 
+.status-badge.warning .pulse {
+    background-color: #f59e0b;
+    box-shadow: 0 0 10px #f59e0b;
+}
+
 .pulse {
     width: 8px;
     height: 8px;
@@ -290,6 +295,13 @@ h1 {
 }
 
 @media (min-width: 768px) {
+    .app-container {
+        max-width: 760px;
+    }
+    .meters-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+    }
     .dashboard-grid {
         grid-template-columns: 1fr 1fr;
     }

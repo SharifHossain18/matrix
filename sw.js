@@ -1,5 +1,5 @@
-const CACHE_NAME = 'dpdc-static-v1';
-const API_CACHE = 'dpdc-api-v1';
+const CACHE_NAME = 'dpdc-static-v2';
+const API_CACHE = 'dpdc-api-v2';
 const urlsToCache = [
     './',
     './index.html',
@@ -23,30 +23,42 @@ async function handleApiRequest(request, url) {
     const cache = await caches.open(API_CACHE);
     const cacheKey = url.pathname;
 
-    const cached = await cache.match(cacheKey);
-    if (cached) {
-        fetch(request).then(response => {
-            if (response.ok) cache.put(cacheKey, response);
-        }).catch(() => {});
-        return cached;
-    }
-
+    // Network-first so fresh DPDC balances & history appear immediately when online
     try {
         const response = await fetch(request);
-        if (response.ok) cache.put(cacheKey, response.clone());
-        return response;
-    } catch {
-        return new Response(JSON.stringify([]), {
-            headers: { 'Content-Type': 'application/json' }
-        });
-    }
+        if (response.ok) {
+            cache.put(cacheKey, response.clone());
+            return response;
+        }
+    } catch (_) {}
+
+    const cached = await cache.match(cacheKey);
+    if (cached) return cached;
+
+    return new Response(JSON.stringify([]), {
+        headers: { 'Content-Type': 'application/json' }
+    });
 }
 
 self.addEventListener('fetch', event => {
+    if (event.request.method !== 'GET') return;
     const url = new URL(event.request.url);
 
     if (url.pathname.includes('balance.json') || url.pathname.includes('history.json')) {
         event.respondWith(handleApiRequest(event.request, url));
+        return;
+    }
+
+    // Network-first for HTML/CSS/JS so dashboard fixes reach installed PWAs cleanly
+    if (url.origin === self.location.origin && (event.request.mode === 'navigate' || /\.(html|css|js|json)$/i.test(url.pathname))) {
+        event.respondWith(
+            caches.open(CACHE_NAME).then(cache =>
+                fetch(event.request).then(resp => {
+                    if (resp && resp.ok) cache.put(event.request, resp.clone());
+                    return resp;
+                }).catch(() => cache.match(event.request))
+            )
+        );
         return;
     }
 
